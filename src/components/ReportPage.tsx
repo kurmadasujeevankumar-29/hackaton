@@ -5,6 +5,7 @@ import {
   Send,
   Volume2,
   VolumeX,
+  Square,
   RotateCcw,
   CheckCircle2,
   AlertCircle,
@@ -67,6 +68,7 @@ interface ChatMessage {
   sender: 'ai' | 'citizen';
   text: string;
   meta?: string;
+  lang?: LanguageCode;
 }
 
 interface ReportPageProps {
@@ -84,6 +86,9 @@ export const ReportPage: React.FC<ReportPageProps> = ({
 }) => {
   const [lang, setLang] = useState<SupportedUILang>('en');
   const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [ttsHint, setTtsHint] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [liveTranscript, setLiveTranscript] = useState('');
@@ -121,6 +126,12 @@ export const ReportPage: React.FC<ReportPageProps> = ({
   const submittingLockRef = useRef(false);
   const classifyingLockRef = useRef(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const ttsRequestIdRef = useRef(0);
+  const browserVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  const speakTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (user?.displayName && !citizenName) {
@@ -132,8 +143,64 @@ export const ReportPage: React.FC<ReportPageProps> = ({
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [messages, isClassifying]);
 
-  // Clean up speech recognition & speech synthesis on unmount
+  const stopSpeaking = () => {
+    ttsRequestIdRef.current += 1;
+    if (speakTimerRef.current) {
+      clearTimeout(speakTimerRef.current);
+      speakTimerRef.current = null;
+    }
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+        audioRef.current.src = '';
+      } catch {
+        // ignore audio stop errors
+      }
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore cancel errors
+      }
+    }
+    setIsSpeaking(false);
+    setSpeakingMsgId(null);
+  };
+
+  // Preload browser speechSynthesis voices & clean up on unmount
   useEffect(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const loadVoices = () => {
+        try {
+          browserVoicesRef.current = window.speechSynthesis.getVoices();
+        } catch {
+          // ignore
+        }
+      };
+      loadVoices();
+      window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+      return () => {
+        window.speechSynthesis.removeEventListener?.('voiceschanged', loadVoices);
+        try {
+          recRef.current?.abort();
+        } catch {
+          // ignore cleanup errors
+        }
+        recRef.current = null;
+        stopSpeaking();
+      };
+    }
+
     return () => {
       try {
         recRef.current?.abort();
@@ -141,30 +208,189 @@ export const ReportPage: React.FC<ReportPageProps> = ({
         // ignore cleanup errors
       }
       recRef.current = null;
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopSpeaking();
     };
   }, []);
 
-  const speak = (text: string, targetLang: LanguageCode = lang) => {
-    if (!ttsEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  const pickBestBrowserVoice = (locale: string): SpeechSynthesisVoice | null => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+    const voices = browserVoicesRef.current.length
+      ? browserVoicesRef.current
+      : window.speechSynthesis.getVoices();
+    if (!voices.length) return null;
+
+    const targetLower = locale.toLowerCase();
+    const prefix = targetLower.split('-')[0];
+    return (
+      voices.find((v) => v.lang.toLowerCase() === targetLower) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(`${prefix}-`) || v.lang.toLowerCase() === prefix) ||
+      voices.find((v) => v.lang.toLowerCase() === 'en-in') ||
+      voices.find((v) => v.lang.toLowerCase().startsWith('en-')) ||
+      voices.find((v) => v.default) ||
+      voices[0] ||
+      null
+    );
+  };
+
+  const speakWithBrowserFallback = (
+    text: string,
+    targetLang: LanguageCode,
+    requestId: number,
+    msgId?: string
+  ) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setIsSpeaking(false);
+      setSpeakingMsgId(null);
+      setTtsHint('Voice output is not supported in this browser.');
+      return;
+    }
+
+    const localeMap: Record<LanguageCode, string> = {
+      en: 'en-IN',
+      te: 'te-IN',
+      hi: 'hi-IN',
+      ta: 'ta-IN',
+      kn: 'kn-IN',
+      ml: 'ml-IN',
+      other: 'en-IN',
+    };
+    const locale = localeMap[targetLang] || 'en-IN';
+    const synth = window.speechSynthesis;
+
     try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      const localeMap: Record<LanguageCode, string> = {
-        en: 'en-IN',
-        te: 'te-IN',
-        hi: 'hi-IN',
-        ta: 'ta-IN',
-        kn: 'kn-IN',
-        ml: 'ml-IN',
-        other: 'en-IN',
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+      }
+      const startSpeech = () => {
+        if (ttsRequestIdRef.current !== requestId) return;
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = locale;
+        const voice = pickBestBrowserVoice(locale);
+        if (voice) {
+          utterance.voice = voice;
+        }
+        utterance.rate = 0.98;
+        utterance.pitch = 1;
+        utterance.volume = 1;
+
+        utterance.onstart = () => {
+          if (ttsRequestIdRef.current !== requestId) return;
+          setIsSpeaking(true);
+          setSpeakingMsgId(msgId ?? null);
+          setTtsHint(null);
+        };
+        utterance.onend = () => {
+          if (ttsRequestIdRef.current !== requestId) return;
+          setIsSpeaking(false);
+          setSpeakingMsgId(null);
+        };
+        utterance.onerror = (event) => {
+          if (ttsRequestIdRef.current !== requestId) return;
+          setIsSpeaking(false);
+          setSpeakingMsgId(null);
+          if (event.error === 'not-allowed') {
+            setTtsHint('Browser blocked autoplay audio. Tap "Listen" under the reply to hear it.');
+          } else if (event.error !== 'canceled' && event.error !== 'interrupted') {
+            setTtsHint('Could not play browser voice output. Tap "Listen" to retry.');
+          }
+        };
+
+        try {
+          synth.resume();
+        } catch {
+          // ignore
+        }
+        synth.speak(utterance);
       };
-      utterance.lang = localeMap[targetLang] || 'en-IN';
-      window.speechSynthesis.speak(utterance);
+
+      // Small delay avoids Chrome silently dropping speech immediately after cancel()
+      speakTimerRef.current = setTimeout(startSpeech, 60);
     } catch {
-      // TTS failures are non-blocking
+      setIsSpeaking(false);
+      setSpeakingMsgId(null);
+      setTtsHint('Could not play voice output on this device.');
+    }
+  };
+
+  const speak = async (
+    text: string,
+    targetLang: LanguageCode = lang,
+    msgId?: string,
+    force = false
+  ) => {
+    const clean = text.trim();
+    if (!clean) return;
+    if (!force && !ttsEnabled) return;
+
+    stopSpeaking();
+    const requestId = ttsRequestIdRef.current;
+    setTtsHint(null);
+    setIsSpeaking(true);
+    setSpeakingMsgId(msgId ?? null);
+
+    // Primary: real server-side TTS (Sarvam Bulbul v3 / Gemini 3.8 Flash Lite TTS)
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    try {
+      const resp = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: clean.slice(0, 800),
+          language: targetLang,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!resp.ok) {
+        throw new Error(`TTS HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      if (ttsRequestIdRef.current !== requestId) return;
+      if (!blob.size) {
+        throw new Error('Empty audio response');
+      }
+
+      const url = URL.createObjectURL(blob);
+      audioUrlRef.current = url;
+      const audio = audioRef.current ?? new Audio();
+      audioRef.current = audio;
+      audio.src = url;
+      audio.onended = () => {
+        if (ttsRequestIdRef.current !== requestId) return;
+        setIsSpeaking(false);
+        setSpeakingMsgId(null);
+        if (audioUrlRef.current === url) {
+          URL.revokeObjectURL(url);
+          audioUrlRef.current = null;
+        }
+      };
+      audio.onerror = () => {
+        if (ttsRequestIdRef.current !== requestId) return;
+        speakWithBrowserFallback(clean, targetLang, requestId, msgId);
+      };
+
+      try {
+        await audio.play();
+      } catch (playErr) {
+        if (ttsRequestIdRef.current !== requestId) return;
+        const name = playErr instanceof Error ? playErr.name : '';
+        if (name === 'NotAllowedError') {
+          setIsSpeaking(false);
+          setSpeakingMsgId(null);
+          setTtsHint('Browser paused automatic audio. Tap "Listen" under the reply to hear it.');
+        } else {
+          speakWithBrowserFallback(clean, targetLang, requestId, msgId);
+        }
+      }
+    } catch (err) {
+      if (ttsRequestIdRef.current !== requestId) return;
+      if (err instanceof Error && err.name === 'AbortError') return;
+      speakWithBrowserFallback(clean, targetLang, requestId, msgId);
+    } finally {
+      if (ttsAbortRef.current === controller) {
+        ttsAbortRef.current = null;
+      }
     }
   };
 
@@ -174,12 +400,11 @@ export const ReportPage: React.FC<ReportPageProps> = ({
     } catch {
       // ignore
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopSpeaking();
     setIsListening(false);
     setLiveTranscript('');
     setVoiceError(null);
+    setTtsHint(null);
     setClassifyError(null);
     setSubmitError(null);
     setTypedText('');
@@ -250,18 +475,20 @@ export const ReportPage: React.FC<ReportPageProps> = ({
                 ? `Detected: ${data.category} · ${data.languageName || data.detectedLanguage}`
                 : undefined;
 
+      const detected = (data.detectedLanguage as LanguageCode) || lang;
+      const aiMsgId = `a_${Date.now()}`;
       setMessages((prev) => [
         ...prev,
         {
-          id: `a_${Date.now()}`,
+          id: aiMsgId,
           sender: 'ai',
           text: aiReply,
           meta: metaLabel,
+          lang: detected,
         },
       ]);
 
-      const detected = (data.detectedLanguage as LanguageCode) || lang;
-      speak(aiReply, detected);
+      void speak(aiReply, detected, aiMsgId);
 
       // Strictly ONLY populate draft complaint when AI confirms intent === 'complaint'
       if (data.intent === 'complaint' && data.category) {
@@ -566,14 +793,27 @@ export const ReportPage: React.FC<ReportPageProps> = ({
           <button
             type="button"
             onClick={() => {
-              if (ttsEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
-              setTtsEnabled((v) => !v);
+              if (ttsEnabled) {
+                stopSpeaking();
+                setTtsEnabled(false);
+              } else {
+                setTtsEnabled(true);
+                setTtsHint(null);
+              }
             }}
-            className="h-9 px-3 rounded-xl border border-slate-700 bg-slate-900/70 text-xs text-slate-200 hover:border-cyan-400/50 inline-flex items-center gap-1.5 whitespace-nowrap"
+            className={`h-9 px-3 rounded-xl border text-xs inline-flex items-center gap-1.5 whitespace-nowrap ${
+              isSpeaking
+                ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+                : 'border-slate-700 bg-slate-900/70 text-slate-200 hover:border-cyan-400/50'
+            }`}
             title={ttsEnabled ? 'Mute voice replies' : 'Enable voice replies'}
           >
-            {ttsEnabled ? <Volume2 className="w-4 h-4 text-cyan-300" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
-            {ttsEnabled ? 'Voice On' : 'Muted'}
+            {ttsEnabled ? (
+              <Volume2 className={`w-4 h-4 text-cyan-300 ${isSpeaking ? 'animate-pulse' : ''}`} />
+            ) : (
+              <VolumeX className="w-4 h-4 text-slate-400" />
+            )}
+            {isSpeaking ? 'Speaking...' : ttsEnabled ? 'Voice On' : 'Muted'}
           </button>
 
           <button
@@ -670,9 +910,35 @@ export const ReportPage: React.FC<ReportPageProps> = ({
                   >
                     {m.text}
                   </div>
-                  {m.meta && (
-                    <span className="text-[11px] text-slate-400 mt-1 px-1">{m.meta}</span>
-                  )}
+                  <div className="flex items-center gap-2 mt-1 px-1">
+                    {m.meta && (
+                      <span className="text-[11px] text-slate-400">{m.meta}</span>
+                    )}
+                    {m.sender === 'ai' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (speakingMsgId === m.id && isSpeaking) {
+                            stopSpeaking();
+                          } else {
+                            void speak(m.text, m.lang || lang, m.id, true);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:text-cyan-200 transition-colors"
+                        aria-label={speakingMsgId === m.id && isSpeaking ? 'Stop speaking' : 'Listen to this message'}
+                      >
+                        {speakingMsgId === m.id && isSpeaking ? (
+                          <>
+                            <Square className="w-2.5 h-2.5 fill-current" /> Stop
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="w-3 h-3" /> Listen
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
               {isClassifying && (
@@ -683,6 +949,16 @@ export const ReportPage: React.FC<ReportPageProps> = ({
               )}
               <div ref={chatEndRef} />
             </div>
+
+            {ttsHint && (
+              <div
+                role="status"
+                className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-950/40 border border-amber-500/35 text-xs text-amber-200"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                <span>{ttsHint}</span>
+              </div>
+            )}
 
             {classifyError && (
               <div

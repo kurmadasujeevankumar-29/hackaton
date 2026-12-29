@@ -31,6 +31,15 @@ const ai = geminiApiKey
     })
   : null;
 
+// Audio transcription and TTS require v1beta (SDK 3.0+ defaults to v1).
+const audioAi = geminiApiKey
+  ? new GoogleGenAI({
+      apiKey: geminiApiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    })
+  : null;
+
 const ALLOWED_EXT_BY_MIME: Record<string, string> = {
   'image/jpeg': '.jpg',
   'image/png': '.png',
@@ -424,6 +433,137 @@ async function main() {
         error: 'Unable to analyze your message right now. You can retry or fill in the complaint category and details manually below.',
       });
     }
+  });
+
+  // --- Multilingual Text-to-Speech (Sarvam Bulbul v3 -> Gemini 3.8 Flash Lite TTS) ---
+  app.post('/api/tts', async (req: Request, res: Response) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`tts:${ip}`, 30)) {
+      res.status(429).json({ error: 'Too many voice synthesis requests. Please wait a moment.' });
+      return;
+    }
+
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const langInput = typeof req.body?.language === 'string' ? req.body.language.trim().toLowerCase() : 'en';
+
+    if (!rawText) {
+      res.status(400).json({ error: 'Text is required for voice output.' });
+      return;
+    }
+    const text = rawText.slice(0, 800);
+
+    const localeMap: Record<string, string> = {
+      en: 'en-IN',
+      te: 'te-IN',
+      hi: 'hi-IN',
+      ta: 'ta-IN',
+      kn: 'kn-IN',
+      ml: 'ml-IN',
+      other: 'en-IN',
+    };
+    const languageCode = localeMap[langInput] || 'en-IN';
+    const sarvamApiKey = process.env.SARVAM_API_KEY?.trim();
+
+    if (!sarvamApiKey && !audioAi) {
+      res.status(503).json({ error: 'Server voice synthesis is not configured.' });
+      return;
+    }
+
+    // 1. Prefer Sarvam AI Bulbul v3 for natural Indian-language speech when configured
+    if (sarvamApiKey) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12_000);
+      try {
+        const sarvamResp = await fetch('https://api.sarvam.ai/text-to-speech', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'api-subscription-key': sarvamApiKey,
+          },
+          body: JSON.stringify({
+            text,
+            language_code: languageCode,
+            model: 'bulbul:v3',
+            speaker: 'shubh',
+            output_audio_codec: 'wav',
+          }),
+          signal: controller.signal,
+        });
+
+        if (!sarvamResp.ok) {
+          throw new Error(`Sarvam TTS returned HTTP ${sarvamResp.status}`);
+        }
+        const sarvamData = (await sarvamResp.json()) as { audios?: string[] };
+        const audioB64 = sarvamData.audios?.[0];
+        if (!audioB64) {
+          throw new Error('Sarvam TTS returned empty audio.');
+        }
+        const wavBuffer = Buffer.from(audioB64, 'base64');
+        res.setHeader('Content-Type', 'audio/wav');
+        res.setHeader('X-TTS-Provider', 'sarvam');
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.send(wavBuffer);
+        return;
+      } catch (sarvamErr) {
+        console.warn('Sarvam TTS error, falling back to Gemini TTS:', sarvamErr);
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    // 2. Fallback / default: Gemini 3.8 Flash Lite TTS (unary returns complete WAV)
+    if (audioAi) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const interaction = await Promise.race([
+          audioAi.interactions.create({
+            model: 'gemini-3.8-flash-lite-tts',
+            input: [
+              {
+                type: 'text',
+                text,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: 'Warm, clear, helpful civic assistant speaking naturally at a comfortable pace',
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [
+                {
+                  language: languageCode,
+                  voice: 'Kore',
+                },
+              ],
+            },
+            store: false,
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Gemini TTS request timed out.')), 18_000);
+          }),
+        ]);
+
+        const audio = interaction.output_audio;
+        if (!audio?.data) {
+          throw new Error('Gemini TTS returned no audio data.');
+        }
+        const wavBuffer = Buffer.from(audio.data, 'base64');
+        res.setHeader('Content-Type', audio.mime_type || 'audio/wav');
+        res.setHeader('X-TTS-Provider', 'gemini');
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.send(wavBuffer);
+        return;
+      } catch (geminiErr) {
+        console.error('Gemini TTS error:', geminiErr);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    res.status(502).json({ error: 'Unable to synthesize voice output right now.' });
   });
 
   // --- Phase 3: Real-Time Reverse Geocoding Proxy (OpenStreetMap Nominatim) ---

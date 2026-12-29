@@ -1,0 +1,6 @@
+{
+  "name": "JANASETU AI",
+  "description": "Multilingual civic grievance reporting, AI classification, live camera evidence capture, real-time GPS location detection, and complaint tracking platform.",
+  "requestFramePermissions": ["microphone", "camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

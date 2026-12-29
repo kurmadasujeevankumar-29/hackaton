@@ -1,0 +1,371 @@
+{
+  "entities": {
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Citizen civic grievance record submitted after explicit confirmation.",
+      "type": "object",
+      "properties": {
+        "complaintCode": {
+          "type": "string",
+          "pattern": "^JSA-[0-9]{4}-[A-Z0-9]{6}$",
+          "minLength": 15,
+          "maxLength": 15,
+          "description": "Unique complaint tracking identifier."
+        },
+        "citizenUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the submitting citizen."
+        },
+        "citizenName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name or alias provided by the citizen."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["en", "te", "hi", "ta", "kn", "ml", "other"],
+          "description": "Citizen preferred language code."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Garbage accumulation",
+            "Drainage problems",
+            "Water leakage",
+            "Electricity interruptions",
+            "Damaged streetlights",
+            "Road damage",
+            "Other civic issue"
+          ],
+          "description": "Validated grievance category."
+        },
+        "department": {
+          "type": "string",
+          "enum": [
+            "Sanitation Department",
+            "Municipal Administration",
+            "Water Supply Department",
+            "Electricity Department",
+            "Municipal Corporation",
+            "Roads and Infrastructure Department",
+            "General Grievance Cell"
+          ],
+          "description": "Responsible municipal department."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Low", "Medium", "High", "Critical"],
+          "description": "Urgency level assigned to the grievance."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 2000,
+          "description": "Confirmed complaint description."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 500,
+          "description": "Concise English summary for department review."
+        },
+        "recommendedAction": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "description": "Recommended initial response action."
+        },
+        "locationAddress": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400,
+          "description": "Confirmed readable address or landmark."
+        },
+        "locationSource": {
+          "type": "string",
+          "enum": ["gps", "manual"],
+          "description": "Indicates whether location came from browser GPS or manual entry."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Optional GPS latitude when detected by device."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Optional GPS longitude when detected by device."
+        },
+        "locationAccuracyMeters": {
+          "type": "number",
+          "description": "Optional GPS horizontal accuracy in meters."
+        },
+        "evidenceUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^(/api/evidence/[a-zA-Z0-9_\\-]+\\.(jpg|png|webp))?$",
+          "description": "Relative server URL for uploaded photo evidence."
+        },
+        "evidenceMimeType": {
+          "type": "string",
+          "enum": ["", "image/jpeg", "image/png", "image/webp"],
+          "description": "Validated MIME type of uploaded evidence image."
+        },
+        "evidenceSizeBytes": {
+          "type": "number",
+          "description": "File size in bytes of uploaded evidence image."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Complaint Submitted",
+            "AI Verified",
+            "Forwarded to Department",
+            "Department Reviewing",
+            "Work in Progress",
+            "Issue Resolved"
+          ],
+          "description": "Current workflow stage."
+        },
+        "estimatedResolution": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Estimated resolution window set by department."
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Latest department remarks."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when complaint was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when complaint was last updated."
+        }
+      },
+      "required": [
+        "complaintCode",
+        "citizenUid",
+        "citizenName",
+        "language",
+        "category",
+        "department",
+        "priority",
+        "description",
+        "summary",
+        "recommendedAction",
+        "locationAddress",
+        "locationSource",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicTracking": {
+      "title": "PublicTracking",
+      "description": "Non-PII public lookup mirror for tracking a complaint by its unique complaint code.",
+      "type": "object",
+      "properties": {
+        "complaintCode": {
+          "type": "string",
+          "pattern": "^JSA-[0-9]{4}-[A-Z0-9]{6}$",
+          "minLength": 15,
+          "maxLength": 15
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Garbage accumulation",
+            "Drainage problems",
+            "Water leakage",
+            "Electricity interruptions",
+            "Damaged streetlights",
+            "Road damage",
+            "Other civic issue"
+          ]
+        },
+        "department": {
+          "type": "string",
+          "enum": [
+            "Sanitation Department",
+            "Municipal Administration",
+            "Water Supply Department",
+            "Electricity Department",
+            "Municipal Corporation",
+            "Roads and Infrastructure Department",
+            "General Grievance Cell"
+          ]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Low", "Medium", "High", "Critical"]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Complaint Submitted",
+            "AI Verified",
+            "Forwarded to Department",
+            "Department Reviewing",
+            "Work in Progress",
+            "Issue Resolved"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 500
+        },
+        "locationArea": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "estimatedResolution": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "complaintCode",
+        "category",
+        "department",
+        "priority",
+        "status",
+        "summary",
+        "locationArea",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StatusHistoryEvent": {
+      "title": "StatusHistoryEvent",
+      "description": "Immutable timeline entry recorded whenever a complaint status changes.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "Complaint Submitted",
+            "AI Verified",
+            "Forwarded to Department",
+            "Department Reviewing",
+            "Work in Progress",
+            "Issue Resolved"
+          ]
+        },
+        "department": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["status", "department", "remarks", "updatedByUid", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Persistent user notification linked to a complaint.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "complaintCode": {
+          "type": "string",
+          "pattern": "^JSA-[0-9]{4}-[A-Z0-9]{6}$",
+          "minLength": 15,
+          "maxLength": 15
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "complaintCode", "title", "message", "read", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authoritative server-managed admin allowlist document.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Private owner/admin-accessible civic complaint records keyed by complaintCode."
+    },
+    "/complaints/{complaintId}/history/{eventId}": {
+      "schema": { "$ref": "#/entities/StatusHistoryEvent" },
+      "description": "Append-only complaint status history timeline subcollection."
+    },
+    "/publicTracking/{complaintCode}": {
+      "schema": { "$ref": "#/entities/PublicTracking" },
+      "description": "Non-PII single-document lookup mirror for tracking by exact complaintCode."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Owner-scoped persistent notifications for complaint submission and status updates."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "RBAC admin marker documents; read by self only, never writable by clients."
+    }
+  }
+}
